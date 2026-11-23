@@ -337,6 +337,10 @@ body{background:var(--bg);color:var(--text);font-size:13px;line-height:1.5;paddi
 .forense-banner .fb-count small{display:block;font-size:9px;text-transform:uppercase;font-weight:600;color:var(--text2)}
 .btn-forense{background:#7c3aed;color:#fff;border:none;border-radius:6px;padding:8px 16px;font-size:12px;font-weight:700;cursor:pointer;font-family:inherit;transition:.15s;white-space:nowrap}
 .btn-forense:hover{background:#6d28d9;transform:scale(1.03)}
+.alerta-chip{display:inline-block;font-size:9px;font-weight:700;background:rgba(229,57,53,.14);color:#e53935;border-radius:3px;padding:1px 6px;margin-left:6px;vertical-align:middle;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sync-sheet-btn{background:#2e7d32;color:#fff;border:none;border-radius:6px;padding:6px 14px;font-size:11px;font-weight:700;cursor:pointer;font-family:inherit}
+.sync-sheet-btn:hover{opacity:.85}
+.sync-sheet-btn:disabled{opacity:.5;cursor:wait}
 .forense-chip{display:inline-block;font-size:8px;font-weight:700;background:rgba(124,58,237,.12);color:#7c3aed;border-radius:3px;padding:1px 5px;margin-left:6px;vertical-align:middle}
 
 /* ═══ FORENSE ALERT MODAL ═══ */
@@ -587,7 +591,7 @@ function normText(s){
   return (s||"").toString().normalize("NFD").replace(/[̀-ͯ]/g,"").toLowerCase();
 }
 function caseSearchText(c){
-  var parts = [c.name, c.ref, c.current, c.court||"", (CATS[c.cat]||{}).label||""];
+  var parts = [c.name, c.ref, c.current, c.court||"", c.alerta||"", (CATS[c.cat]||{}).label||""];
   (c.steps||[]).forEach(function(s){ parts.push(s.t||""); });
   (c.exSteps||[]).forEach(function(s){ parts.push(s.t||""); });
   return normText(parts.join(" "));
@@ -697,6 +701,7 @@ function render(){
     <button class="btn ${view==="seguimiento"?"btn-active":"btn-inactive"}" onclick="setView('seguimiento')">📨 Seguimiento</button>
     <input class="search" id="searchBox" type="text" placeholder="\u{1F50D} Buscar..." value="${esc(filter)}" oninput="handleSearchInput()">
     <button class="load-sheet-btn" onclick="loadFromSheet()">\u{2B07}\u{FE0F} Load Sheet</button>
+    <button class="sync-sheet-btn" id="btn-sync-sheet" onclick="syncSheet()" title="Envía al Sheet los cambios locales de estado, jurisdicción y alerta">\u{1F4E4} Sync Sheet</button>
     <button class="nuevo-caso-btn" onclick="openNuevoCaso()" id="btn-nuevo-caso">+ Nuevo caso</button>
   </div>
   <div id="sheet-diag" style="font-size:11px;padding:3px 12px 4px;line-height:1.5;word-break:break-all;background:var(--bg2,rgba(255,255,255,.06))"></div>`;
@@ -858,6 +863,7 @@ function renderCard(c, showCat){
   h += `<span class="cc-name" onclick="toggleExpand('${c.id}')">${esc(c.name)}</span>
       <span class="cc-ref">${esc(c.ref)}</span>
       <span class="pill ${statusCls}">${esc(c.status)}</span>
+      ${c.alerta ? `<span class="alerta-chip" title="${esc(c.alerta)}">\u{1F6A8} ${esc(c.alerta)}</span>` : ''}
       ${c.needsForense && !STATE.forenseReady ? '<span class="forense-chip">\u{1F52C} FORENSE</span>' : ''}
       ${dateStr}
       ${c.amount?`<span class="cc-amount">${c.amount.toLocaleString("es-ES")}\u20AC</span>`:""}
@@ -898,6 +904,7 @@ function renderCard(c, showCat){
       <dt>Referencia</dt><dd>${esc(c.ref)}</dd>
       <dt>Cuant\u00EDa</dt><dd>${c.amount ? c.amount.toLocaleString("es-ES")+"\u20AC" : "\u2014"}</dd>
       <dt>Estado</dt><dd>${esc(c.status)}</dd>
+      <dt>Alerta</dt><dd><input type="text" id="alerta-${c.id}" value="${esc(c.alerta||"")}" placeholder="(sin alerta)" style="width:100%;font-size:11px" onchange="setAlerta('${c.id}', this.value)"></dd>
       ${c.trial?`<dt>Juicio</dt><dd><strong>${fmtDate(c.trial)}</strong> (${daysUntil(c.trial)}d)</dd>`:""}
       ${c.nextDate?`<dt>Pr\u00F3x. fecha</dt><dd>${fmtDate(c.nextDate)}</dd>`:""}
     </div>`;
@@ -1760,9 +1767,6 @@ const SHEET_CSV_URL_FALLBACK = "https://docs.google.com/spreadsheets/d/e/2PACX-1
 const WEBAPP_URL   = "https://script.google.com/macros/s/AKfycbyxEpXi44bsdVXy0ms25x8JzQGOwFcKNEWZnCUDos4lJRs0_tmgBk_eQcdofRsFqei_/exec";
 const WEBAPP_TOKEN = "vKPe__KvDIkkJ56R7bOQUaM7DuquoFcTS0zF9UC9Fjc";
 
-// ═══ APPS SCRIPT WEB APP — sync bidireccional ═══
-const APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbw5VUPfvxVDY5wd2gWnO73_VV3EP080HNUQCxTZfrI8FGSjkrykIbrAUXtvnPHk8T6n/exec';
-
 const SYNC_NEXT_MAP_REV = Object.fromEntries(Object.entries(SYNC_NEXT_MAP).map(([k,v])=>[normLabel(v),k]));
 const SYNC_STATUS_MAP_REV = Object.fromEntries(Object.entries(SYNC_STATUS_MAP).map(([k,v])=>[normLabel(v),k]));
 const CAT_LABEL_TO_KEY = (()=>{
@@ -1889,6 +1893,7 @@ async function loadFromSheet(){
       const tipoTarea = String(r[8]||"").trim();
       const estado = String(r[9]||"").trim();
       const fechaLimite = String(r[10]||"").trim();
+      const alerta = String(r[12]||"").trim();   // columna M
       const notas = String(r[14]||"").trim();
       const resultadoRaw = String(r[15]||"").trim();
       let resultadoParsed = null;
@@ -1921,6 +1926,10 @@ async function loadFromSheet(){
         if(notas) existing.current = notas;
         if(jurisdiccion) existing.cat = catKeyFromLabel(jurisdiccion);
         if(resultadoParsed) existing.resultado = resultadoParsed;
+        // ALERTA es dato propio del Sheet: se refleja tal cual (también vacía)
+        existing.alerta = alerta;
+        // Solo sincronizable si la fila del Sheet tiene ID en columna A y coincide
+        if(sheetId && String(existing.id).trim() === sheetId) _rememberSheetSnap(sheetId, statusKey, jurisdiccion, alerta);
         updated++;
       } else {
         // No existe tarjeta con esa Referencia → se crea una nueva
@@ -1942,8 +1951,10 @@ async function loadFromSheet(){
           steps: [],
           urgency: "yellow",
           ganado: 0,
-          resultado: resultadoParsed || null
+          resultado: resultadoParsed || null,
+          alerta: alerta
         });
+        if(sheetId) _rememberSheetSnap(sheetId, statusKey, jurisdiccion, alerta);
         created++;
       }
     }
@@ -1966,25 +1977,76 @@ async function loadFromSheet(){
   }
 }
 
-// ═══ SYNC SHEET (📤 escritura bidireccional hacia el Sheet) ═══
-async function syncSheet() {
-  const rows = getAllRows(); // obtiene los datos actuales de la tabla en memoria
-  let ok = 0, err = 0;
-  for (const row of rows) {
-    try {
-      const res = await fetch(APPS_SCRIPT_URL, {
-        method: 'POST',
-        body: JSON.stringify({
-          modo: 'actualizar_fila',
-          fila: row.filaSheet, // número de fila en el Sheet (col A = ID)
-          datos: rowToSheetCols(row)
-        })
-      });
-      const json = await res.json();
-      if (json.ok) ok++; else err++;
-    } catch(e) { err++; }
+// ═══ SYNC SHEET (📤 escritura hacia el Sheet) ═══
+// Usa el mismo canal que cerrarCaso/saveResultado/confirmActivar:
+// WEBAPP_URL + token, action:"update" por ID (columna A).
+// Solo envía los campos cuyo valor local difiere del último leído del Sheet,
+// y solo para casos que existen en el Sheet (vistos en la última carga).
+const _sheetSnap = {};   // id → { estado, jurisdiccion, alerta } tal como vienen del Sheet
+function _rememberSheetSnap(id, statusKey, jurisLabel, alerta){
+  _sheetSnap[id] = {
+    estado: statusKey ? SYNC_STATUS_MAP[statusKey] : "",
+    jurisdiccion: String(jurisLabel||""),
+    alerta: String(alerta||"")
+  };
+}
+function _localSheetFields(c){
+  return {
+    estado: SYNC_STATUS_MAP[c.status] || "",
+    jurisdiccion: SYNC_CAT_LABELS[c.cat] || "",
+    alerta: String(c.alerta||"").trim()
+  };
+}
+function setAlerta(id, val){
+  const c = STATE.cases.find(x=>x.id===id);
+  if(!c) return;
+  c.alerta = String(val||"").trim();
+  render(); scheduleSave();
+}
+async function syncSheet(){
+  const btn = document.getElementById("btn-sync-sheet");
+  const statusEl = document.getElementById("sync-status");
+  const ids = Object.keys(_sheetSnap);
+  if(!ids.length){
+    showToast("Primero pulsa ⬇️ Load Sheet");
+    _diagSheet("⚠️ SYNC: no hay lectura previa del Sheet; nada que comparar", false);
+    return;
   }
-  alert('Sync completado: ' + ok + ' filas actualizadas, ' + err + ' errores.');
+  const pending = [];
+  for(const id of ids){
+    const c = STATE.cases.find(x=>x.id===id);
+    if(!c) continue;
+    const snap = _sheetSnap[id], loc = _localSheetFields(c);
+    for(const campo of Object.keys(loc)){
+      if(campo !== "alerta" && !loc[campo]) continue; // nunca vaciar estado/jurisdicción
+      if(normLabel(loc[campo]) !== normLabel(snap[campo])) pending.push({id, campo, valor: loc[campo]});
+    }
+  }
+  if(!pending.length){
+    showToast("Sheet ya al día ✅");
+    _diagSheet("✅ SYNC: 0 cambios pendientes | " + new Date().toLocaleTimeString("es-ES"), true);
+    return;
+  }
+  if(btn) btn.disabled = true;
+  if(statusEl) statusEl.textContent = "⬆️ Enviando " + pending.length + "…";
+  let ok = 0; const fails = [];
+  for(const p of pending){
+    try {
+      const resp = await fetch(WEBAPP_URL, {
+        method: "POST",
+        body: JSON.stringify({ token: WEBAPP_TOKEN, action: "update", id: p.id, campo: p.campo, valor: p.valor })
+      });
+      const data = await resp.json();
+      if(data.success){ ok++; _sheetSnap[p.id][p.campo] = p.valor; }
+      else fails.push(p.id + "." + p.campo + ": " + (data.error || "respuesta vacía"));
+    } catch(e){ fails.push(p.id + "." + p.campo + ": " + (e.message || String(e))); }
+  }
+  if(btn) btn.disabled = false;
+  if(statusEl) statusEl.textContent = fails.length ? "⚠️ " + ok + "↑ " + fails.length + "✗" : "✅ " + ok + "↑";
+  showToast("Sync: " + ok + " campos enviados" + (fails.length ? ", " + fails.length + " errores" : ""));
+  _diagSheet((fails.length ? "⚠️ SYNC: " : "✅ SYNC: ") + ok + " campos actualizados" +
+    (fails.length ? " | errores: " + fails.slice(0,5).join(" · ") + (fails.length>5 ? " …" : "") : "") +
+    " | " + new Date().toLocaleTimeString("es-ES"), !fails.length);
 }
 
 // ═══ TOAST ═══
